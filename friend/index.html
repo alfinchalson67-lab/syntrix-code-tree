@@ -18,6 +18,8 @@ button{background:#00E5FF;border:0;color:#001216;font-weight:700;cursor:pointer}
 @keyframes fall{to{transform:translateY(105vh) rotate(360deg)}}
 small{display:block;letter-spacing:12px;color:#6b7280;margin-top:32px}[hidden]{display:none}
 #err{color:#ff7b8f;min-height:20px}
+#slips{display:none}
+@media print{body{background:#fff;color:#000;display:block}main,.snow{display:none}#slips{display:grid;grid-template-columns:repeat(3,1fr)}#slips div{white-space:pre-line;border:1px dashed #000;padding:18px 8px;text-align:center;break-inside:avoid}}
 </style></head><body><main>
 <h1>Christmas <b class="k">FRIEND</b> Draw</h1>
 
@@ -26,7 +28,8 @@ small{display:block;letter-spacing:12px;color:#6b7280;margin-top:32px}[hidden]{d
 <textarea id="names" rows="8" placeholder="Anu&#10;Rahul&#10;Meera"></textarea>
 <button id="make">Create the draw</button>
 <div id="out" hidden>
-<p>Send each person <b>only their own</b> message, privately. Copy them all before closing this page.</p>
+<p>Give each person <b>only their own</b> code, privately. This draw stays saved in this browser.</p>
+<button id="link">Copy class link</button><button id="print">Print code slips</button>
 <div id="list"></div>
 </div>
 </section>
@@ -39,6 +42,7 @@ small{display:block;letter-spacing:12px;color:#6b7280;margin-top:32px}[hidden]{d
 </section>
 <p id="err"></p><small>SYNTRIX</small>
 </main>
+<div id="slips"></div>
 <script>
 const $ = id => document.getElementById(id);
 const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a)));
@@ -53,46 +57,70 @@ async function key(code, salt) {
   return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:150000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
 }
 
+const url64 = u => b64(u).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const un64 = s => un(s.replace(/-/g,'+').replace(/_/g,'/'));
+const ZERO = new Uint8Array(12); // safe: every key encrypts exactly one card
+const store = v => { try { if (v === undefined) return JSON.parse(localStorage.getItem('friendDraw')); localStorage.setItem('friendDraw', JSON.stringify(v)); } catch { return null; } };
+
+// link layout: 16 bytes salt, then per person [name length][name][17 bytes locked card]
+function unpack(bytes) {
+  const salt = bytes.slice(0,16), list = [];
+  for (let i = 16; i < bytes.length;) {
+    const n = bytes[i++];
+    list.push({name: dec.decode(bytes.slice(i, i+n)), card: bytes.slice(i+n, i+n+17)}); i += n + 17;
+  }
+  return {salt, list};
+}
+
+function show(draw) {
+  const msg = i => `🎄 ${draw.names[i]}, pull your Christmas friend card!\nYour private code: ${draw.codes[i]}\n${draw.link}`;
+  $('list').replaceChildren(...draw.names.map((name, i) => {
+    const row = document.createElement('div'), label = document.createElement('span'), btn = document.createElement('button');
+    row.className = 'row'; label.textContent = `${i+1}. ${name}`; btn.textContent = draw.sent[i] ? 'Copied ✓' : 'Copy message';
+    btn.onclick = async () => { await navigator.clipboard.writeText(msg(i)); draw.sent[i] = 1; store(draw); btn.textContent = 'Copied ✓'; };
+    row.append(label, btn); return row;
+  }));
+  $('link').onclick = async () => { await navigator.clipboard.writeText(draw.link); $('link').textContent = 'Link copied ✓'; };
+  $('print').onclick = () => {
+    $('slips').replaceChildren(...draw.names.map((name, i) => {
+      const s = document.createElement('div'); s.textContent = `🎄 ${name}\nCode: ${draw.codes[i]}`; return s;
+    }));
+    print();
+  };
+  $('out').hidden = false; $('make').textContent = 'New draw (cancels these codes)';
+}
+
 $('make').onclick = async () => {
-  $('err').textContent = ''; $('out').hidden = true;
+  $('err').textContent = '';
   const names = $('names').value.split('\n').map(s => s.trim().replace(/\s+/g,' ')).filter(Boolean);
   if (names.length < 3) return $('err').textContent = 'Add at least 3 names.';
-  if (names.length > 60 || names.some(n => n.length > 30)) return $('err').textContent = 'Up to 60 names, 30 letters each.';
-  if (new Set(names.map(norm)).size !== names.length) return $('err').textContent = 'Two names are the same. Add a surname or initial.';
+  if (names.length > 100 || names.some(n => n.length > 30)) return $('err').textContent = 'Up to 100 names, 30 letters each.';
+  if (new Set(names.map(norm)).size !== names.length) return $('err').textContent = 'Two names are the same. Add an initial.';
+  if (!$('out').hidden && !confirm('Make a new draw? Codes you already sent will stop matching it.')) return;
   $('make').disabled = true; $('make').textContent = 'Shuffling...';
   // Sattolo shuffle: one big loop, so nobody gets themselves and each name is given once
   const to = [...names.keys()];
   for (let i = to.length - 1; i > 0; i--) { const j = rand(i); [to[i], to[j]] = [to[j], to[i]]; }
-  const entries = [], codes = [];
+  const salt = crypto.getRandomValues(new Uint8Array(16)), bytes = [...salt], codes = [];
   for (let i = 0; i < names.length; i++) {
-    const code = newCode(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = enc.encode(JSON.stringify(names[to[i]]).padEnd(70));
-    const c = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await key(code, salt), data);
-    entries.push([names[i], b64(salt), b64(iv), b64(c)]); codes.push(code);
+    const code = newCode(), n = enc.encode(names[i]);
+    const c = await crypto.subtle.encrypt({name:'AES-GCM', iv:ZERO}, await key(code, salt), new Uint8Array([to[i]]));
+    bytes.push(n.length, ...n, ...new Uint8Array(c)); codes.push(code);
   }
-  const link = location.href.split('#')[0] + '#d=' + encodeURIComponent(b64(enc.encode(JSON.stringify(entries))));
-  $('list').replaceChildren(...names.map((name, i) => {
-    const row = document.createElement('div'), label = document.createElement('span'), btn = document.createElement('button');
-    row.className = 'row'; label.textContent = name; btn.textContent = 'Copy message';
-    btn.onclick = async () => {
-      await navigator.clipboard.writeText(`🎄 ${name}, pull your Christmas friend card!\nYour private code: ${codes[i]}\n${link}`);
-      btn.textContent = 'Copied ✓';
-    };
-    row.append(label, btn); return row;
-  }));
-  $('out').hidden = false; $('make').disabled = false; $('make').textContent = 'Reshuffle (old codes stop matching)';
+  const draw = {names, codes, sent: [], link: location.href.split('#')[0] + '#d=' + url64(new Uint8Array(bytes))};
+  store(draw); show(draw); $('make').disabled = false;
 };
 
 $('pull').onclick = async () => {
   $('err').textContent = ''; $('pull').disabled = true;
   try {
-    const entries = JSON.parse(dec.decode(un(decodeURIComponent(location.hash.slice(3)))));
-    const mine = entries.find(e => norm(e[0]) === norm($('who').value));
+    const {salt, list} = unpack(un64(location.hash.slice(3)));
+    const mine = list.find(e => norm(e.name) === norm($('who').value));
     if (!mine) throw 0;
     const code = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
-    const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:un(mine[2])}, await key(code, un(mine[1])), un(mine[3]));
+    const plain = new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:ZERO}, await key(code, salt), mine.card));
     const back = document.querySelector('.back'), friend = document.createElement('strong');
-    friend.textContent = JSON.parse(dec.decode(plain));
+    friend.textContent = list[plain[0]].name;
     back.replaceChildren('Your Christmas friend is', friend, 'Keep it secret 🤫');
     $('card').classList.add('flip'); $('form').hidden = true; $('hide').hidden = false; $('hint').textContent = 'Only you should see this.';
   } catch { $('err').textContent = 'That name and code do not match.'; }
@@ -101,6 +129,8 @@ $('pull').onclick = async () => {
 $('hide').onclick = () => location.reload();
 addEventListener('hashchange', () => location.reload());
 $(location.hash.startsWith('#d=') ? 'play' : 'admin').hidden = false;
+const saved = store();
+if (saved && !location.hash) { $('names').value = saved.names.join('\n'); show(saved); }
 for (let i = 0; i < 30; i++) {
   const s = document.createElement('div'); s.className = 'snow'; s.textContent = '❄';
   s.style.cssText = `left:${Math.random()*100}vw;font-size:${8+Math.random()*12}px;opacity:${.2+Math.random()*.4};animation-duration:${7+Math.random()*9}s;animation-delay:-${Math.random()*12}s`;
