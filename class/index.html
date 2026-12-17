@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Class Christmas Friend | SYNTRIX</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#0c2029,#050507 65%);color:#eef;font:16px system-ui,sans-serif;display:flex;justify-content:center;overflow-x:hidden}
+main{width:100%;max-width:440px;padding:32px 16px;text-align:center;position:relative}
+h1{font-size:32px;margin:0 0 8px}b.k{color:#00E5FF}p{color:#9aa3b2}
+input,textarea,button{font:inherit;width:100%;border-radius:12px;padding:14px;margin:6px 0}
+input,textarea{background:#0d0f15;border:1px solid #243140;color:#fff;text-align:center}
+button{background:#00E5FF;border:0;color:#001216;font-weight:700;cursor:pointer}
+.row{display:flex;gap:8px;align-items:center;background:#0d0f15;border-radius:12px;padding:8px 8px 8px 14px;margin:8px 0;text-align:left;overflow-wrap:anywhere}
+.row span{flex:1}.row button{width:auto;margin:0;padding:8px 14px}
+.card{height:320px;margin:20px auto;max-width:240px;perspective:900px}
+.in{position:relative;height:100%;transform-style:preserve-3d;transition:transform 1s cubic-bezier(.3,1.4,.5,1)}
+.flip .in{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:20px;border:2px solid #00E5FF;box-shadow:0 0 30px #00e5ff55;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0d0f15;padding:16px;font-size:72px;overflow-wrap:anywhere}
+.back{transform:rotateY(180deg);font-size:18px}.back strong{font-size:34px;color:#ffd166}
+.snow{position:fixed;top:-20px;pointer-events:none;color:#dff;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(105vh) rotate(360deg)}}
+small{display:block;letter-spacing:12px;color:#6b7280;margin-top:32px}[hidden]{display:none}
+#err{color:#ff7b8f;min-height:20px}
+select{font:inherit;width:100%;border-radius:12px;padding:14px;margin:6px 0;background:#0d0f15;border:1px solid #243140;color:#fff}
+</style></head><body><main>
+<h1>Christmas <b class="k">FRIEND</b> Draw</h1>
+<p id="info"></p>
+<section id="new" hidden>
+<p>Teacher: start a class draw.</p>
+<select id="mins"><option value="60">Registration open for 1 hour</option><option value="360">6 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select>
+<input id="tpin" type="password" placeholder="Choose a teacher PIN (6+ characters)">
+<button data-do="create">Create class</button>
+</section>
+<section id="join" hidden>
+<input id="who" placeholder="Your full name" autocomplete="off">
+<input id="pin" type="password" inputmode="numeric" placeholder="Your PIN (4 to 8 digits)">
+<button data-do="register" id="reg">Register me</button>
+<div class="card" id="card" hidden><div class="in"><div class="face">🎄</div><div class="face back"></div></div></div>
+<button data-do="reveal" id="pull" hidden>Pull my card 🎁</button>
+<button id="hide" hidden>Hide my card</button>
+</section>
+<section id="teach" hidden>
+<button id="share">Copy class link</button>
+<input id="key" type="password" placeholder="Teacher PIN">
+<button data-do="list">Show who registered</button>
+<div id="list"></div>
+<button data-do="close" id="close">Close registration now</button>
+</section>
+<p id="err"></p><small>SYNTRIX</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search), id = params.get('c'), teacher = params.has('teacher');
+const studentLink = () => `${location.origin}${location.pathname}?c=${id}`;
+async function api(body) {
+  const r = await fetch('/api/friend', {method:'POST', body:JSON.stringify({id, ...body})});
+  const data = await r.json().catch(() => ({error:'The server is not reachable.'}));
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+function roster(d) {
+  $('close').hidden = !d.open;
+  const title = document.createElement('p');
+  title.textContent = `${d.names.length} registered · ${d.open ? 'still open' : 'closed: students can pull cards'}`;
+  $('list').replaceChildren(title, ...d.names.map(name => {
+    const row = document.createElement('div'), label = document.createElement('span'), btn = document.createElement('button');
+    row.className = 'row'; label.textContent = name; btn.textContent = d.open ? 'Remove' : 'Reset PIN';
+    btn.onclick = () => {
+      if (d.open) return confirm(`Remove ${name}?`) && act({action:'remove', name});
+      const newPin = prompt(`New PIN for ${name} (4 to 8 digits)`);
+      if (newPin) act({action:'resetpin', name, newPin});
+    };
+    row.append(label, btn); return row;
+  }));
+}
+async function status() {
+  const s = await api({action:'status'});
+  $('info').textContent = s.open ? `${s.count} registered. Registration closes ${new Date(s.closes).toLocaleString()}.` : `Registration is closed. ${s.count} students are in the draw.`;
+  if (!teacher) { $('reg').hidden = !s.open; $('pull').hidden = $('card').hidden = s.open; }
+}
+async function act(body) {
+  $('err').textContent = '';
+  try {
+    if (body.action === 'create') {
+      const {id: made} = await api({...body, minutes:$('mins').value, pin:$('tpin').value});
+      return location.assign(`?c=${made}&teacher`);
+    }
+    if (body.action === 'register') {
+      await api({...body, name:$('who').value, pin:$('pin').value});
+      $('err').textContent = '✅ Registered! Remember your PIN and come back after registration closes.';
+    } else if (body.action === 'reveal') {
+      const {friend} = await api({...body, name:$('who').value, pin:$('pin').value});
+      const strong = document.createElement('strong'); strong.textContent = friend;
+      document.querySelector('.back').replaceChildren('Your Christmas friend is', strong, 'Keep it secret 🤫');
+      $('card').classList.add('flip'); $('who').hidden = $('pin').hidden = $('pull').hidden = true; $('hide').hidden = false;
+      return;
+    } else roster(await api({...body, pin:$('key').value}));
+    await status();
+  } catch (e) { $('err').textContent = e.message; }
+}
+document.querySelectorAll('[data-do]').forEach(b => b.onclick = async () => { b.disabled = true; await act({action:b.dataset.do}); b.disabled = false; });
+$('hide').onclick = () => location.reload();
+$('share').onclick = async () => { await navigator.clipboard.writeText(studentLink()); $('share').textContent = 'Student link copied ✓'; };
+$(!id ? 'new' : teacher ? 'teach' : 'join').hidden = false;
+if (teacher) $('err').textContent = 'Bookmark this page. It is your teacher page.';
+if (id) status().catch(e => $('err').textContent = e.message);
+</script></body></html>
