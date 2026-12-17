@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Christmas Friend Draw | SYNTRIX</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#0c2029,#050507 65%);color:#eef;font:16px system-ui,sans-serif;display:flex;justify-content:center;overflow-x:hidden}
+main{width:100%;max-width:440px;padding:32px 16px;text-align:center;position:relative}
+h1{font-size:32px;margin:0 0 8px}b.k{color:#00E5FF}p{color:#9aa3b2}
+input,textarea,button{font:inherit;width:100%;border-radius:12px;padding:14px;margin:6px 0}
+input,textarea{background:#0d0f15;border:1px solid #243140;color:#fff;text-align:center}
+button{background:#00E5FF;border:0;color:#001216;font-weight:700;cursor:pointer}
+.row{display:flex;gap:8px;align-items:center;background:#0d0f15;border-radius:12px;padding:8px 8px 8px 14px;margin:8px 0;text-align:left;overflow-wrap:anywhere}
+.row span{flex:1}.row button{width:auto;margin:0;padding:8px 14px}
+.card{height:320px;margin:20px auto;max-width:240px;perspective:900px}
+.in{position:relative;height:100%;transform-style:preserve-3d;transition:transform 1s cubic-bezier(.3,1.4,.5,1)}
+.flip .in{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:20px;border:2px solid #00E5FF;box-shadow:0 0 30px #00e5ff55;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0d0f15;padding:16px;font-size:72px;overflow-wrap:anywhere}
+.back{transform:rotateY(180deg);font-size:18px}.back strong{font-size:34px;color:#ffd166}
+.snow{position:fixed;top:-20px;pointer-events:none;color:#dff;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(105vh) rotate(360deg)}}
+small{display:block;letter-spacing:12px;color:#6b7280;margin-top:32px}[hidden]{display:none}
+#err{color:#ff7b8f;min-height:20px}
+</style></head><body><main>
+<h1>Christmas <b class="k">FRIEND</b> Draw</h1>
+
+<section id="admin" hidden>
+<p>Enter one name per line (at least 3).</p>
+<textarea id="names" rows="8" placeholder="Anu&#10;Rahul&#10;Meera"></textarea>
+<button id="make">Create the draw</button>
+<div id="out" hidden>
+<p>Send each person <b>only their own</b> message, privately. Copy them all before closing this page.</p>
+<div id="list"></div>
+</div>
+</section>
+
+<section id="play" hidden>
+<p id="hint">Type your name and private code.</p>
+<div id="form"><input id="who" placeholder="Your name" autocomplete="off"><input id="code" placeholder="Your private code" autocomplete="off" autocapitalize="characters"><button id="pull">Pull my card 🎁</button></div>
+<div class="card" id="card"><div class="in"><div class="face">🎄</div><div class="face back"></div></div></div>
+<button id="hide" hidden>Hide my card</button>
+</section>
+<p id="err"></p><small>SYNTRIX</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a)));
+const un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const enc = new TextEncoder(), dec = new TextDecoder();
+const norm = s => s.trim().replace(/\s+/g,' ').toLowerCase();
+const rand = n => { const u = new Uint32Array(1), max = 2**32 - (2**32 % n); do crypto.getRandomValues(u); while (u[0] >= max); return u[0] % n; };
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from({length:8}, () => ABC[rand(ABC.length)]).join('');
+async function key(code, salt) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:150000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+}
+
+$('make').onclick = async () => {
+  $('err').textContent = ''; $('out').hidden = true;
+  const names = $('names').value.split('\n').map(s => s.trim().replace(/\s+/g,' ')).filter(Boolean);
+  if (names.length < 3) return $('err').textContent = 'Add at least 3 names.';
+  if (names.length > 60 || names.some(n => n.length > 30)) return $('err').textContent = 'Up to 60 names, 30 letters each.';
+  if (new Set(names.map(norm)).size !== names.length) return $('err').textContent = 'Two names are the same. Add a surname or initial.';
+  $('make').disabled = true; $('make').textContent = 'Shuffling...';
+  // Sattolo shuffle: one big loop, so nobody gets themselves and each name is given once
+  const to = [...names.keys()];
+  for (let i = to.length - 1; i > 0; i--) { const j = rand(i); [to[i], to[j]] = [to[j], to[i]]; }
+  const entries = [], codes = [];
+  for (let i = 0; i < names.length; i++) {
+    const code = newCode(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = enc.encode(JSON.stringify(names[to[i]]).padEnd(70));
+    const c = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await key(code, salt), data);
+    entries.push([names[i], b64(salt), b64(iv), b64(c)]); codes.push(code);
+  }
+  const link = location.href.split('#')[0] + '#d=' + encodeURIComponent(b64(enc.encode(JSON.stringify(entries))));
+  $('list').replaceChildren(...names.map((name, i) => {
+    const row = document.createElement('div'), label = document.createElement('span'), btn = document.createElement('button');
+    row.className = 'row'; label.textContent = name; btn.textContent = 'Copy message';
+    btn.onclick = async () => {
+      await navigator.clipboard.writeText(`🎄 ${name}, pull your Christmas friend card!\nYour private code: ${codes[i]}\n${link}`);
+      btn.textContent = 'Copied ✓';
+    };
+    row.append(label, btn); return row;
+  }));
+  $('out').hidden = false; $('make').disabled = false; $('make').textContent = 'Reshuffle (old codes stop matching)';
+};
+
+$('pull').onclick = async () => {
+  $('err').textContent = ''; $('pull').disabled = true;
+  try {
+    const entries = JSON.parse(dec.decode(un(decodeURIComponent(location.hash.slice(3)))));
+    const mine = entries.find(e => norm(e[0]) === norm($('who').value));
+    if (!mine) throw 0;
+    const code = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+    const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:un(mine[2])}, await key(code, un(mine[1])), un(mine[3]));
+    const back = document.querySelector('.back'), friend = document.createElement('strong');
+    friend.textContent = JSON.parse(dec.decode(plain));
+    back.replaceChildren('Your Christmas friend is', friend, 'Keep it secret 🤫');
+    $('card').classList.add('flip'); $('form').hidden = true; $('hide').hidden = false; $('hint').textContent = 'Only you should see this.';
+  } catch { $('err').textContent = 'That name and code do not match.'; }
+  $('pull').disabled = false;
+};
+$('hide').onclick = () => location.reload();
+addEventListener('hashchange', () => location.reload());
+$(location.hash.startsWith('#d=') ? 'play' : 'admin').hidden = false;
+for (let i = 0; i < 30; i++) {
+  const s = document.createElement('div'); s.className = 'snow'; s.textContent = '❄';
+  s.style.cssText = `left:${Math.random()*100}vw;font-size:${8+Math.random()*12}px;opacity:${.2+Math.random()*.4};animation-duration:${7+Math.random()*9}s;animation-delay:-${Math.random()*12}s`;
+  document.body.append(s);
+}
+</script></body></html>
